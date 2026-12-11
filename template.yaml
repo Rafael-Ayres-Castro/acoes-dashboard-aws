@@ -1,0 +1,242 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Pipeline serverless de cotações de ações (arquivo COTAHIST da B3):
+  EventBridge Scheduler -> Lambda (ingestão) -> S3 (raw) -> Lambda (tratamento) -> DynamoDB -> API HTTP -> site React.
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: E-mail que recebe os alertas de falha (confirme a assinatura que chega na caixa de entrada)
+  Tickers:
+    Type: String
+    Default: "PETR4,VALE3,ITUB4,BBDC4,BBAS3,BPAC11,ABEV3,WEGE3,B3SA3,BOVA11"
+    Description: Ações acompanhadas, separadas por vírgula (BOVA11 é a referência do Ibovespa)
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    MemorySize: 128
+    Timeout: 30
+    Tags:
+      projeto: acoes-dashboard
+  HttpApi:
+    # Libera o navegador (frontend React) a chamar a API de outro domínio.
+    CorsConfiguration:
+      AllowOrigins: ["*"]
+      AllowMethods: [GET]
+
+Resources:
+  # ---------- Frontend (site estático React) ----------
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-site-${AWS::AccountId}-${AWS::Region}"
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
+      # Só este bucket é público (leitura), porque ele serve o site.
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: false
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: false
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub "${FrontendBucket.Arn}/*"
+
+  # ---------- Armazenamento ----------
+  RawBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # Nome fixo evita a dependência circular entre o bucket, o evento S3 e a policy da Lambda.
+      BucketName: !Sub "${AWS::StackName}-raw-${AWS::AccountId}-${AWS::Region}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ApagarRawAntigo
+            Status: Enabled
+            Prefix: raw/
+            ExpirationInDays: 90
+
+  CotacoesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: ticker, AttributeType: S }
+        - { AttributeName: data, AttributeType: S }
+      KeySchema:
+        - { AttributeName: ticker, KeyType: HASH }
+        - { AttributeName: data, KeyType: RANGE }
+
+  # ---------- Funções ----------
+  IngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/ingest/
+      Handler: app.handler
+      Description: Baixa o arquivo de cotações da B3 (COTAHIST) de cada pregão e salva o zip no S3
+      Timeout: 900  # a carga histórica de 1 ano baixa uns 250 arquivos
+      MemorySize: 256
+      Environment:
+        Variables:
+          RAW_BUCKET: !Sub "${AWS::StackName}-raw-${AWS::AccountId}-${AWS::Region}"
+          DIAS_JANELA: "5"
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Sub "${AWS::StackName}-raw-${AWS::AccountId}-${AWS::Region}"
+      Events:
+        DiasUteis:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: "cron(0 21 ? * MON-FRI *)"  # depois que a B3 publica o arquivo do pregão
+            ScheduleExpressionTimezone: America/Sao_Paulo
+
+  TransformFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/transform/
+      Handler: app.handler
+      Description: Lê o arquivo da B3, extrai as ações acompanhadas e grava no DynamoDB
+      MemorySize: 512  # o arquivo de um pregão tem uns 3 MB descompactado
+      Timeout: 60
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref CotacoesTable
+          TICKERS: !Ref Tickers
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Sub "${AWS::StackName}-raw-${AWS::AccountId}-${AWS::Region}"
+        - DynamoDBCrudPolicy:
+            TableName: !Ref CotacoesTable
+      Events:
+        NovoArquivoRaw:
+          Type: S3
+          Properties:
+            Bucket: !Ref RawBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - { Name: prefix, Value: raw/ }
+                  - { Name: suffix, Value: .ZIP }
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/api/
+      Handler: app.handler
+      Description: GET /acoes
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref CotacoesTable
+          TICKERS: !Ref Tickers
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref CotacoesTable
+      Events:
+        GetAcoes:
+          Type: HttpApi
+          Properties:
+            Path: /acoes
+            Method: GET
+
+  # ---------- Logs (retenção curta para não acumular custo) ----------
+  IngestLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${IngestFunction}"
+      RetentionInDays: 14
+  TransformLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${TransformFunction}"
+      RetentionInDays: 14
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiFunction}"
+      RetentionInDays: 14
+
+  # ---------- Monitoramento ----------
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  IngestErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A Lambda de ingestão falhou
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref IngestFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  TransformErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A Lambda de tratamento falhou
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref TransformFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A Lambda da API falhou
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref ApiFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+Outputs:
+  ApiUrl:
+    Description: Endpoint da API
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com/acoes"
+  RawBucketName:
+    Value: !Ref RawBucket
+  TableName:
+    Value: !Ref CotacoesTable
+  IngestFunctionName:
+    Value: !Ref IngestFunction
+  FrontendBucketName:
+    Value: !Ref FrontendBucket
+  FrontendUrl:
+    Description: Endereço do site React
+    Value: !GetAtt FrontendBucket.WebsiteURL

@@ -1,0 +1,14 @@
+version = 0.1
+
+[default.global.parameters]
+stack_name = "acoes-dashboard"
+
+[default.build.parameters]
+cached = true
+
+[default.deploy.parameters]
+resolve_s3 = true
+s3_prefix = "acoes-dashboard"
+region = "sa-east-1"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true

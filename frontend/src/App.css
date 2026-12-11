@@ -1,0 +1,93 @@
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: #f5f7fa;
+  color: #1f2933;
+}
+
+main { max-width: 1000px; margin: 0 auto; padding: 32px 16px; }
+h1 { margin: 0 0 4px; font-size: 1.6rem; }
+.sub { margin: 0 0 24px; color: #616e7c; }
+
+/* ---------- Controles ---------- */
+.controles { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.controles label { display: flex; align-items: center; gap: 8px; color: #52606d; }
+.controles input {
+  width: 110px; padding: 6px 8px; border: 1px solid #cbd2d9; border-radius: 6px; font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.abas { display: flex; gap: 6px; flex-wrap: wrap; }
+.abas button {
+  padding: 6px 14px; border: 1px solid #cbd2d9; border-radius: 999px;
+  background: #fff; cursor: pointer; font: inherit; font-size: 0.9rem;
+}
+.abas button.ativa { background: #0b3d91; border-color: #0b3d91; color: #fff; }
+.abas.modo { margin: 16px 0 0; }
+.abas.modo button { font-size: 0.8rem; padding: 4px 12px; }
+
+.erro { background: #fde8e8; color: #9b1c1c; padding: 10px 12px; border-radius: 6px; }
+.carregando { color: #7b8794; }
+
+/* ---------- Cartão da ação selecionada ---------- */
+.cartao { background: #fff; border-radius: 10px; padding: 20px; box-shadow: 0 1px 3px rgb(0 0 0 / 0.08); }
+.cabecalho { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.cartao h2 { margin: 0; font-size: 1rem; color: #52606d; font-weight: 500; }
+.codigo { font-size: 0.8rem; color: #9aa5b1; margin-left: 4px; }
+.destaque { font-size: 2rem; font-weight: 700; margin: 4px 0; font-variant-numeric: tabular-nums; }
+.destaque span { font-size: 1rem; font-weight: 600; margin-left: 8px; }
+.detalhe { margin: 0; font-size: 0.85rem; color: #7b8794; font-variant-numeric: tabular-nums; }
+
+.simulacao {
+  display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 2px;
+  background: #f0f4f8; border-radius: 8px; padding: 10px 14px; font-variant-numeric: tabular-nums;
+}
+.simulacao span { font-size: 0.8rem; color: #616e7c; }
+.simulacao strong { font-size: 1.4rem; }
+
+.metricas { display: flex; gap: 28px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid #e4e7eb; }
+.metricas div { display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
+.metricas span:first-child { font-size: 0.8rem; color: #7b8794; }
+.metricas strong, .metricas div > span:last-child { font-size: 1.05rem; font-weight: 600; }
+
+.alta { color: #057a55; }
+.queda { color: #c81e1e; }
+.neutra { color: #9aa5b1; }
+
+/* ---------- Gráfico ---------- */
+.grafico { width: 100%; height: auto; margin-top: 8px; cursor: crosshair; }
+.grafico .linha { fill: none; stroke-width: 2; }
+.grafico .linha.s1 { stroke: #0b3d91; }
+.grafico .linha.s2 { stroke: #e3a008; stroke-dasharray: 5 3; }
+.grafico .ponto.s1 { fill: #0b3d91; }
+.grafico .ponto.s2 { fill: #e3a008; }
+.grafico .guia { stroke: #e4e7eb; stroke-dasharray: 4 4; }
+.grafico .cursor { stroke: #9aa5b1; }
+.grafico text { font-size: 11px; fill: #7b8794; font-variant-numeric: tabular-nums; }
+.grafico .dica { font-size: 12px; fill: #1f2933; font-weight: 600; }
+.grafico tspan.s1 { fill: #0b3d91; }
+.grafico tspan.s2 { fill: #b7791f; }
+
+/* ---------- Tabela ---------- */
+table {
+  width: 100%; margin-top: 20px; border-collapse: collapse; background: #fff;
+  border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+  font-variant-numeric: tabular-nums;
+}
+th, td { padding: 10px 12px; text-align: right; border-bottom: 1px solid #e4e7eb; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { background: #f0f4f8; font-size: 0.8rem; color: #52606d; font-weight: 600; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: #f8fafc; }
+tbody tr.selecionada { background: #e8f0fc; }
+tbody tr.referencia td { border-top: 2px solid #cbd2d9; color: #52606d; }
+.nome { color: #7b8794; font-size: 0.85rem; margin-left: 4px; }
+
+.nota { margin-top: 16px; font-size: 0.8rem; color: #7b8794; }
+
+@media (max-width: 760px) {
+  table { display: block; overflow-x: auto; }
+  .nome { display: none; }
+  .simulacao { align-items: flex-start; }
+}

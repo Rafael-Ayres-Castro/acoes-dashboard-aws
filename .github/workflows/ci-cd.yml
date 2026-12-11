@@ -1,0 +1,74 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  id-token: write   # necessário para o login na AWS via OIDC (sem chaves de acesso guardadas no GitHub)
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm install
+      - run: npm run build
+
+  deploy:
+    needs: [test, frontend]
+    # Só roda depois que você configurar a AWS (Etapa 7) e criar a variável DEPLOY_AWS = true no repositório.
+    # Antes disso o job aparece como "skipped" e o push fica verde, só com os testes.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_AWS == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: sa-east-1
+      - run: sam validate --lint
+      - run: sam build
+      - run: >
+          sam deploy
+          --no-confirm-changeset
+          --no-fail-on-empty-changeset
+          --parameter-overrides AlertEmail=${{ secrets.ALERT_EMAIL }}
+
+      # ---------- Frontend: build com a URL da API e envio para o bucket do site ----------
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Ler outputs da stack
+        run: |
+          saida() { aws cloudformation describe-stacks --stack-name acoes-dashboard \
+            --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+          echo "VITE_API_URL=$(saida ApiUrl)" >> "$GITHUB_ENV"
+          echo "SITE_BUCKET=$(saida FrontendBucketName)" >> "$GITHUB_ENV"
+      - run: npm install && npm run build
+        working-directory: frontend
+      - run: aws s3 sync frontend/dist "s3://$SITE_BUCKET" --delete
